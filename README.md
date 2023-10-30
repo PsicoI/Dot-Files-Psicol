@@ -85,6 +85,11 @@ Your next task is to create a function or script that automates the setup of a  
 - **Createa a sample virtual environment**: Create a sample Conda virtual environment. You can name it, for instance, `test_env`.
 - **Activate your new environment**: Activate your newly created `test_env` to work within it.
 - **Install Packages**: Install the list of packages specified in the provided `requirements.txt` file into the `test_env` environment. You can use the `conda install` command to accomplish this.
+- **Testing environment**: Test the installation by running `task2.py` python test script. If you successfully installed the packages, you should see the following message: 
+  ```bash
+  $ python task2.py
+  Successfully loaded new Python Modules
+  ```
 - **Deactivate the environment**: After installing the packages, deactivate the `test_env` environment so you can reutrn to the base Conda environment. 
 - **Remove setup script**:Once the setup is complete, remove the installation script `miniconda.sh` from your home directory to keep your environment clean.
 
@@ -141,9 +146,10 @@ Collecting pandas (from -r /workspaces/cs3030-flex-instructor-notes/finalProject
 - A script or function that performs the steps described above to set up a Conda environment.
 - A requirements.txt file that lists the packages to be installed in the test_env environment.
 - Successful creation and activation of the test_env environment and installation of packages.
+- Run `task2.py` test file
 - Removal of the installation script to maintain a clean environment.
 
-###Submission:
+### Submission:
 
 - Ensure that your Conda environment setup script is functional, and the specified packages are installed. Include the URL to your repository for evaluation.
 
@@ -153,15 +159,11 @@ Collecting pandas (from -r /workspaces/cs3030-flex-instructor-notes/finalProject
 - Proper installation and configuration of Conda.
 - Creation and activation of the test_env Conda environment.
 - Installation of packages from the requirements.txt file.
+- Running of task2.py file
 - Proper deactivation of the environment and removal of the installation script.
 
 
 # Task 3: Install extra pacackages
-
-Your next task is to install extra packages you may need for your development. To achive this, follow this steps:
-- Update the apt package list with `sudo apt update`
-- Install the list of packages listed in the `packages.txt` file 
-- Verify the files have been install: 
 
 Your next task involves installing additional packages that you may need for your development environment. Follow these steps to achieve this:
 
@@ -170,10 +172,7 @@ Your next task involves installing additional packages that you may need for you
   sudo apt update
   ```
 - **Install Packages**: Install the list of packages specified in the provided `packages.txt` file using the Apt package manager (`sudo apt install`). Note: Make sure that the `-y` flag is used to automatically answer "yes" to prompts.
-- **Verify Installation**: To verify that the packages have been successfully installed, use the following command to list the installed packages mentioned in the packages.txt file:
-    ```bash
-    dpkg -l $(cat "$DOTFILES/packages.txt") | grep '^ii'`
-    ```
+- **Verify Installation**: Run the `dpkg`, `which`, other command of your choosing to verify the packages have been installed successfully. 
 
 
 ### Deliverables:
