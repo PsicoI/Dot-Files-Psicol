@@ -22,10 +22,10 @@ main()
         # Test it by calling "hello_local_bin" script
     
     # TODO: Install Conda Python environment
-        # NOTE: Make sure you test exit code
+        
 
     # TODO: Install build packages from list
-        # NOTE: Make sure you test exit code
+        
 
     # TODO: Call Python Script to read system/hardware information
         # NOTE: Make sure you test exit code
