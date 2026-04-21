@@ -10,6 +10,56 @@ set -o nounset
 ts=$(date +%y-%m-%d-%H-%M)
 old_bin="$HOME/bin"
 bin_dir="$HOME/bin"
+RUN_CONDA=false
+VERBOSE=false
+
+
+#---  FUNCTION  ----------------------------------------------------------------
+#          NAME:  usage
+#   DESCRIPTION:  Prints usage information and exits.
+#    PARAMETERS:  None
+#       RETURNS:  None
+#-------------------------------------------------------------------------------
+usage()
+{
+    echo "Usage: $0 [OPTIONS]"
+    echo ""
+    echo "Options:"
+    echo "  -c, --conda    Install Miniconda and set up the test_env environment"
+    echo "  -v, --verbose  Pass verbose flag to Hardware_scan.py (enumerate all shells)"
+    echo "  -h, --help     Show this help message and exit"
+    exit 0
+}
+
+
+#---  FUNCTION  ----------------------------------------------------------------
+#          NAME:  parse_args
+#   DESCRIPTION:  Parses command-line options and sets global flags.
+#    PARAMETERS:  All script arguments ($@)
+#       RETURNS:  Success or Error
+#-------------------------------------------------------------------------------
+parse_args()
+{
+    while [[ $# -gt 0 ]]; do
+        case "$1" in
+            -c|--conda)
+                RUN_CONDA=true
+                shift
+            ;;
+            -v|--verbose)
+                VERBOSE=true
+                shift
+            ;;
+            -h|--help)
+                usage
+            ;;
+            *)
+                echo "Unknown option: $1"
+                usage
+            ;;
+        esac
+    done
+}
 
 
 #---  FUNCTION  ----------------------------------------------------------------
@@ -36,10 +86,85 @@ hello_local_bin()
     ln -sfn  "$HOME/bin" "./binlnk"
 }
 
+#---  FUNCTION  ----------------------------------------------------------------
+#          NAME:  conda_install
+#   DESCRIPTION:  Detects OS/architecture, downloads the matching Miniconda
+#                 installer via wget, installs it silently, creates test_env,
+#                 installs requirements.txt packages, runs task2.py, then
+#                 deactivates and removes the installer.
+#    PARAMETERS:  None
+#       RETURNS:  Success or Error
+#-------------------------------------------------------------------------------
 conda_install()
 {
-    pass
+    echo "----------------------------------------------------------------------------------"
+    echo "Installing Conda Python Environment"
     
+    # --- Detect OS and architecture ---
+    local os arch installer_url
+    os=$(uname -s)
+    arch=$(uname -m)
+    
+    case "$os" in
+        Linux)
+            case "$arch" in
+                x86_64)  installer_url="https://repo.anaconda.com/miniconda/Miniconda3-latest-Linux-x86_64.sh" ;;
+                aarch64) installer_url="https://repo.anaconda.com/miniconda/Miniconda3-latest-Linux-aarch64.sh" ;;
+                *)        echo "Unsupported Linux architecture: $arch"; return 1 ;;
+            esac
+        ;;
+        Darwin)
+            case "$arch" in
+                x86_64)  installer_url="https://repo.anaconda.com/miniconda/Miniconda3-latest-MacOSX-x86_64.sh" ;;
+                arm64)   installer_url="https://repo.anaconda.com/miniconda/Miniconda3-latest-MacOSX-arm64.sh" ;;
+                *)        echo "Unsupported macOS architecture: $arch"; return 1 ;;
+            esac
+        ;;
+        *)
+            echo "Unsupported operating system: $os"
+            return 1
+        ;;
+    esac
+    
+    echo "*** Detected OS: $os | Architecture: $arch"
+    
+    # --- Remove existing conda installation if present ---
+    if [ -d "$HOME/miniconda" ]; then
+        echo "*** Removing the conda folder"
+        rm -rf "$HOME/miniconda"
+    fi
+    
+    # --- Download installer ---
+    echo "*** Downloading the conda setup script"
+    wget "$installer_url" -O "$HOME/miniconda.sh"
+    
+    # --- Install Miniconda silently ---
+    echo "*** Installing conda"
+    bash "$HOME/miniconda.sh" -b -p "$HOME/miniconda"
+    
+    # --- Initialize conda for this shell session ---
+    source "$HOME/miniconda/etc/profile.d/conda.sh"
+    
+    # --- Create test environment ---
+    echo "*** Creating a test conda environment"
+    conda create -y -n test_env python=3.11
+    
+    # --- Activate and install packages ---
+    echo "*** Activating the test conda environment"
+    conda activate test_env
+    
+    echo "*** Installing the test conda environment"
+    pip install -r requirements.txt
+    
+    # --- Run verification script ---
+    python task2.py
+    
+    # --- Deactivate and clean up ---
+    echo "*** Deactivating the test conda environment"
+    conda deactivate
+    
+    echo "*** Removing the conda setup script"
+    rm -f "$HOME/miniconda.sh"
 }
 
 
@@ -48,15 +173,27 @@ main()
     # TODO: Create a $HOME/bin folder and link it to your dotfiles/bin folder
     # Test it by calling "hello_local_bin" script
     hello_local_bin
-    # TODO: Install Conda Python environment
-    conda_install
+    
+    # Install Conda Python environment (only if -c/--conda flag was supplied)
+    if [ "$RUN_CONDA" = true ]; then
+        conda_install
+    fi
     
     # TODO: Install build packages from list
     
     
-    # TODO: Call Python Script to read system/hardware information
-    # NOTE: Make sure you test exit code
-    
+    # Call Python script to read system/hardware information
+    echo "----------------------------------------------------------------------------------"
+    echo "Running Hardware Scan"
+    SCAN_FLAGS=""
+    if [ "$VERBOSE" = true ]; then
+        SCAN_FLAGS="--verbose"
+    fi
+    python3 Hardware_scan.py $SCAN_FLAGS
+    if [ $? -ne 0 ]; then
+        echo "*** ERROR: Hardware_scan.py exited with a non-zero return code"
+        exit 1
+    fi
     
     echo "To complete your GitHub Setup run the following command:"
     echo "$DOTFILES gh auth login $ts"
@@ -65,6 +202,7 @@ main()
 
 
 ############################ Main Program #####################################
-main "$@"     #remember to pass all command line args
+parse_args "$@"
+main
 
 exit 0
