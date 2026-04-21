@@ -13,6 +13,8 @@ bin_dir="$HOME/bin"
 RUN_CONDA=false
 VERBOSE=false
 GET_PACKAGES=false
+DOTFILES="${DOTFILES:-<GITHUB_TOKEN>}"
+GH_AUTH=false
 
 
 #---  FUNCTION  ----------------------------------------------------------------
@@ -26,10 +28,11 @@ usage()
     echo "Usage: $0 [OPTIONS]"
     echo ""
     echo "Options:"
-    echo "  -c, --conda    Install Miniconda and set up the test_env environment"
-    echo "  -v, --verbose  Pass verbose flag to Hardware_scan.py (enumerate all shells)"
-    echo "  -p, --get-packages  Installs all packages listed in your packages.txt file"
-    echo "  -h, --help     Show this help message and exit"
+    echo "  -c, --conda        Install Miniconda and set up the test_env environment"
+    echo "  -v, --verbose      Pass verbose flag to Hardware_scan.py (enumerate all shells)"
+    echo "  -p, --get-packages Installs all packages listed in your packages.txt file"
+    echo "  -g, --github       Authenticate with GitHub (uses \$DOTFILES token if set)"
+    echo "  -h, --help         Show this help message and exit"
     exit 0
 }
 
@@ -57,6 +60,10 @@ parse_args()
             ;;
             -p|--get-packages)
                 GET_PACKAGES=true
+                shift
+            ;;
+            -g|--github)
+                GH_AUTH=true
                 shift
             ;;
             *)
@@ -249,12 +256,50 @@ package_install()
 }
 
 
+#---  FUNCTION  ----------------------------------------------------------------
+#          NAME:  gh_auth
+#   DESCRIPTION:  Authenticates to GitHub. If $DOTFILES holds a real token
+#                 (i.e. not the placeholder), pipes it to gh auth login
+#                 non-interactively; otherwise falls back to interactive login.
+#    PARAMETERS:  None
+#       RETURNS:  Success or Error
+#-------------------------------------------------------------------------------
+gh_auth()
+{
+    echo "----------------------------------------------------------------------------------"
+    echo "Authenticating with GitHub"
+
+    if ! command -v gh &>/dev/null; then
+        echo "*** ERROR: gh CLI not found — install it first (e.g. sudo apt install gh)"
+        return 1
+    fi
+
+    if gh auth status &>/dev/null; then
+        echo "*** Already authenticated — skipping"
+        return 0
+    fi
+
+    if [[ "$DOTFILES" != "<GITHUB_TOKEN>" ]]; then
+        echo "*** Token found in \$DOTFILES — authenticating non-interactively"
+        echo "$DOTFILES" | gh auth login --with-token
+    else
+        echo "*** No token set — starting interactive login"
+        gh auth login
+    fi
+}
+
+
 main()
 {
     # TODO: Create a $HOME/bin folder and link it to your dotfiles/bin folder
     # Test it by calling "hello_local_bin" script
     hello_local_bin
     
+    # Authenticate with GitHub (only if -g/--github flag was supplied)
+    if [ "$GH_AUTH" = true ]; then
+        gh_auth
+    fi
+
     # Install Conda Python environment (only if -c/--conda flag was supplied)
     if [ "$RUN_CONDA" = true ]; then
         conda_install
@@ -279,9 +324,6 @@ main()
         echo "*** ERROR: Hardware_scan.py exited with a non-zero return code"
         exit 1
     fi
-    
-    echo "To complete your GitHub Setup run the following command:"
-    echo "$DOTFILES gh auth login $ts"
 }
 
 
