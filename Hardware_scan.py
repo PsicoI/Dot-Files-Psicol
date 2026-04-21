@@ -525,25 +525,34 @@ def main():
     args    = parse_args()
     verbose = args.verbose
 
-    # findings is populated in-place by each section function
-    findings = {}
+    findings  = {}
+    exit_code = 0
 
     print("=" * 60)
     print("  SYSTEM & HARDWARE SCAN" + ("  [VERBOSE]" if verbose else ""))
     print("=" * 60)
 
-    os_info(verbose, findings)
-    cpu_info(findings)
-    memory_info(findings)
-    disk_info(findings)
-    network_info(findings)
-    uptime_info(findings)
-    env_info(verbose, findings)
-    enumerate_shells(verbose, findings)
+    sections = [
+        lambda: os_info(verbose, findings),
+        lambda: cpu_info(findings),
+        lambda: memory_info(findings),
+        lambda: disk_info(findings),
+        lambda: network_info(findings),
+        lambda: uptime_info(findings),
+        lambda: env_info(verbose, findings),
+        lambda: enumerate_shells(verbose, findings),
+    ]
+
+    for section_fn in sections:
+        try:
+            section_fn()
+        except Exception as exc:
+            print(f"  ERROR in scan section: {exc}", file=sys.stderr)
+            exit_code = 1
 
     system_summary(findings, verbose)
 
-    return 0
+    return exit_code
 
 
 if __name__ == "__main__":

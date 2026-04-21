@@ -76,20 +76,25 @@ parse_args()
 #-------------------------------------------------------------------------------
 hello_local_bin()
 {
-    
-    if [ -d "$old_bin" ]; then
-        echo -e "$old_bin exists!"
-        echo -e "Removing old home bin folder ${old_bin}. . . "
-        rm -rf old_bin
-        echo -e "Building new bin folder at ${bin_dir} . . . . \n"
-        mkdir -p "$bin_dir"
-        
-    else
-        echo -e "Building new bin folder at ${bin_dir} . . . .\n"
-        mkdir -p "$bin_dir"
+    local script_dir
+    script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+    local dotfiles_bin="${script_dir}/bin"
+
+    echo "Configuring your local bin"
+    echo "*** Creating Link to ${bin_dir} from ${dotfiles_bin} folder"
+
+    if [ -e "$old_bin" ] || [ -L "$old_bin" ]; then
+        echo "*** Removing old Link"
+        rm -rf "$old_bin"
     fi
-    echo -e "---link to $bin_dir found in working directory as binlnk---"
-    ln -sfn  "$HOME/bin" "./binlnk"
+
+    echo "*** Creating new Link"
+    ln -sfn "$dotfiles_bin" "$HOME/bin"
+
+    if ! grep -q 'HOME/bin' "$HOME/.bashrc" 2>/dev/null; then
+        echo "*** Adding ${bin_dir} to your PATH variable in .bashrc"
+        echo 'export PATH="$HOME/bin:$PATH"' >> "$HOME/.bashrc"
+    fi
 }
 
 #---  FUNCTION  ----------------------------------------------------------------
@@ -215,17 +220,32 @@ package_install()
     if [[ $update_exit -ne 0 ]]; then
         echo "*** WARNING: apt update exited with code ${update_exit} (repo warnings) — continuing"
     fi
-
+    
     echo "*** Installing packages"
     sudo DEBIAN_FRONTEND=noninteractive apt install -y $packages
     local install_exit=$?
-
+    
     if [[ $install_exit -ne 0 ]]; then
         echo "*** ERROR: apt install exited with code ${install_exit} — one or more packages may have failed"
         return $install_exit
     fi
-
+    
     echo "*** Package installation complete"
+
+    echo "*** Verifying installation"
+    local failed=0
+    for pkg in $packages; do
+        if dpkg -s "$pkg" &>/dev/null; then
+            echo "    [OK] $pkg"
+        else
+            echo "    [MISSING] $pkg"
+            failed=1
+        fi
+    done
+    if [[ $failed -ne 0 ]]; then
+        echo "*** WARNING: one or more packages failed verification"
+        return 1
+    fi
 }
 
 
@@ -240,14 +260,11 @@ main()
         conda_install
     fi
     
-    # TODO: Install build packages from list
-    # To install everything from packages.txt on a new machine:
-    # sudo apt update
-    # sudo apt install -y $(grep -v '^#' packages.txt | grep -v '^$' | tr '\n' ' ')
+    
+    # Install everything from packages.txt on a new machine:
     if [ "$GET_PACKAGES" = true ]; then
         package_install
     fi
-    
     
     
     # Call Python script to read system/hardware information
