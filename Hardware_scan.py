@@ -7,7 +7,7 @@ to common system utilities so it runs on a fresh OS with no extra packages.
 
 Usage:
     python3 Hardware_scan.py           # standard scan
-    python3 Hardware_scan.py -v        # verbose: includes full shell enumeration
+    python3 Hardware_scan.py -v        # verbose: full shell enumeration + expanded env
     python3 Hardware_scan.py --verbose
 """
 
@@ -55,18 +55,15 @@ def which(binary):
 
 def is_wsl():
     """Return True if running inside Windows Subsystem for Linux."""
-    # Method 1: kernel release string contains 'microsoft' or 'WSL'
     release = platform.release().lower()
     if "microsoft" in release or "wsl" in release:
         return True
-    # Method 2: /proc/version exists and mentions Microsoft
     try:
         with open("/proc/version") as f:
             if "microsoft" in f.read().lower():
                 return True
     except OSError:
         pass
-    # Method 3: WSL_DISTRO_NAME env var is set
     if os.environ.get("WSL_DISTRO_NAME"):
         return True
     return False
@@ -76,45 +73,48 @@ def wsl_info():
     """Return a dict of WSL-specific details, or None if not WSL."""
     if not is_wsl():
         return None
-    info = {}
-    info["distro"]         = os.environ.get("WSL_DISTRO_NAME", "unknown")
-    info["wsl_version"]    = run("wsl.exe --version 2>/dev/null | head -1") or "WSL 1 (or wsl.exe unavailable)"
-    info["windows_host"]   = run("cmd.exe /c ver 2>/dev/null") or run("powershell.exe -Command '[System.Environment]::OSVersion.VersionString' 2>/dev/null") or "unavailable"
-    info["windows_user"]   = os.environ.get("WINDOWS_USERNAME") or run("cmd.exe /c echo %USERNAME% 2>/dev/null") or "unavailable"
-    info["win_home"]       = os.environ.get("USERPROFILE") or run("cmd.exe /c echo %USERPROFILE% 2>/dev/null") or "unavailable"
-    return info
+    return {
+        "distro":       os.environ.get("WSL_DISTRO_NAME", "unknown"),
+        "wsl_version":  run("wsl.exe --version 2>/dev/null | head -1") or "WSL 1 (or wsl.exe unavailable)",
+        "windows_host": run("cmd.exe /c ver 2>/dev/null")
+                        or run("powershell.exe -Command '[System.Environment]::OSVersion.VersionString' 2>/dev/null")
+                        or "unavailable",
+        "windows_user": os.environ.get("WINDOWS_USERNAME")
+                        or run("cmd.exe /c echo %USERNAME% 2>/dev/null")
+                        or "unavailable",
+        "win_home":     os.environ.get("USERPROFILE")
+                        or run("cmd.exe /c echo %USERPROFILE% 2>/dev/null")
+                        or "unavailable",
+    }
 
 
 # ---------------------------------------------------------------------------
 # Shell enumeration
 # ---------------------------------------------------------------------------
 
-# Candidates to probe — (binary_name, display_name, version_flag)
 SHELL_CANDIDATES = [
-    ("bash",        "Bash",             "--version"),
-    ("zsh",         "Zsh",              "--version"),
-    ("fish",        "Fish",             "--version"),
-    ("ksh",         "KornShell (ksh)",  "--version"),
-    ("tcsh",        "tcsh",             "--version"),
-    ("csh",         "csh",              "--version"),
-    ("dash",        "Dash",             "--version"),
-    ("sh",          "sh",               "--version"),
-    ("elvish",      "Elvish",           "--version"),
-    ("nushell",     "Nushell",          "--version"),
-    ("xonsh",       "xonsh",            "--version"),
-    # PowerShell variants — checked separately below
+    ("bash",    "Bash",              "--version"),
+    ("zsh",     "Zsh",               "--version"),
+    ("fish",    "Fish",              "--version"),
+    ("ksh",     "KornShell (ksh)",   "--version"),
+    ("tcsh",    "tcsh",              "--version"),
+    ("csh",     "csh",               "--version"),
+    ("dash",    "Dash",              "--version"),
+    ("sh",      "sh",                "--version"),
+    ("elvish",  "Elvish",            "--version"),
+    ("nushell", "Nushell",           "--version"),
+    ("xonsh",   "xonsh",             "--version"),
 ]
 
 POWERSHELL_CANDIDATES = [
-    ("pwsh",        "PowerShell Core (pwsh)"),
-    ("powershell",  "Windows PowerShell"),
+    ("pwsh",           "PowerShell Core (pwsh)"),
+    ("powershell",     "Windows PowerShell"),
     ("powershell.exe", "Windows PowerShell (via .exe)"),
-    ("pwsh.exe",    "PowerShell Core (pwsh.exe)"),
+    ("pwsh.exe",       "PowerShell Core (pwsh.exe)"),
 ]
 
 
 def get_shell_version(binary, flag):
-    """Try to get a one-line version string from a shell binary."""
     path = which(binary)
     if not path:
         return None, None
@@ -122,15 +122,13 @@ def get_shell_version(binary, flag):
     return path, version or "(version unavailable)"
 
 
-def enumerate_shells(verbose):
-    """Print information about available shells on the system."""
+def enumerate_shells(verbose, findings):
     section("Available Shells")
 
-    # --- Current shell ---
     current = os.environ.get("SHELL", "unknown")
     print(f"  Current shell   : {current}")
+    findings["current_shell"] = current
 
-    # --- /etc/shells (the authoritative list on POSIX systems) ---
     etc_shells = []
     try:
         with open("/etc/shells") as f:
@@ -141,55 +139,63 @@ def enumerate_shells(verbose):
     except OSError:
         print("  /etc/shells      : not found (non-POSIX or WSL minimal install)")
 
+    findings["etc_shells"] = etc_shells
+
     if not verbose:
         return
 
-    # --- Probe each candidate ---
+    # --- Probe POSIX shells ---
     print(f"\n  Probing known shells on PATH:")
-    found = []
+    found_shells = []
     for binary, display, flag in SHELL_CANDIDATES:
         path, version = get_shell_version(binary, flag)
         if path:
-            found.append((display, path, version))
-            status = f"FOUND   {path}"
-            print(f"    [{status}]")
+            found_shells.append({"name": display, "path": path, "version": version})
+            print(f"    [FOUND  ] {display}")
+            print(f"      Path    : {path}")
             print(f"      Version : {version}")
         else:
             print(f"    [NOT FOUND] {display} ({binary})")
 
-    # --- PowerShell ---
+    # --- Probe PowerShell variants ---
     print(f"\n  Probing PowerShell variants:")
-    ps_found = []
+    found_ps = []
     for binary, display in POWERSHELL_CANDIDATES:
         path = which(binary)
         if path:
-            version = run(f'"{path}" -NoProfile -Command "$PSVersionTable.PSVersion.ToString()" 2>/dev/null') \
-                   or run(f'"{path}" --version 2>/dev/null') \
-                   or "(version unavailable)"
-            ps_found.append((display, path, version))
+            version = (
+                run(f'"{path}" -NoProfile -Command "$PSVersionTable.PSVersion.ToString()" 2>/dev/null')
+                or run(f'"{path}" --version 2>/dev/null')
+                or "(version unavailable)"
+            )
+            found_ps.append({"name": display, "path": path, "version": version})
             print(f"    [FOUND  ] {display}")
             print(f"      Path    : {path}")
             print(f"      Version : {version}")
         else:
             print(f"    [NOT FOUND] {display}")
 
-    # --- WSL-specific shell bridge ---
+    # --- WSL shell bridge ---
+    found_bridge = []
     if is_wsl():
         print(f"\n  WSL shell bridge:")
         for win_shell in ("cmd.exe", "powershell.exe", "pwsh.exe"):
             path = which(win_shell)
+            if not path:
+                win_path = f"/mnt/c/Windows/System32/{win_shell}"
+                path = win_path if os.path.isfile(win_path) else None
             if path:
+                found_bridge.append({"name": win_shell, "path": path})
                 print(f"    [FOUND  ] {win_shell} → {path}")
             else:
-                # also try common Windows paths accessible from WSL
-                win_path = f"/mnt/c/Windows/System32/{win_shell}"
-                if os.path.isfile(win_path):
-                    print(f"    [FOUND  ] {win_shell} → {win_path} (via /mnt/c)")
-                else:
-                    print(f"    [NOT FOUND] {win_shell}")
+                print(f"    [NOT FOUND] {win_shell}")
 
-    # --- Summary ---
-    total = len(found) + len(ps_found)
+    findings["found_shells"]    = found_shells
+    findings["found_ps"]        = found_ps
+    findings["found_bridge"]    = found_bridge
+
+    total = len(found_shells) + len(found_ps)
+    findings["total_shells_found"] = total
     print(f"\n  Total shells found : {total}")
 
 
@@ -197,7 +203,7 @@ def enumerate_shells(verbose):
 # Standard scan sections
 # ---------------------------------------------------------------------------
 
-def os_info(verbose):
+def os_info(verbose, findings):
     section("Operating System")
     system = platform.system()
     print(f"  System      : {system}")
@@ -207,11 +213,17 @@ def os_info(verbose):
     print(f"  Machine     : {platform.machine()}")
     print(f"  Processor   : {platform.processor() or 'see CPU section'}")
 
+    distro = None
     if system == "Linux":
         distro = run("grep PRETTY_NAME /etc/os-release | cut -d= -f2 | tr -d '\"'")
         print(f"  Distro      : {distro or 'unavailable'}")
 
-    # WSL detection — always shown, not just verbose
+    findings["os_system"]  = system
+    findings["os_node"]    = platform.node()
+    findings["os_release"] = platform.release()
+    findings["os_machine"] = platform.machine()
+    findings["os_distro"]  = distro or system
+
     wsl = wsl_info()
     if wsl:
         print(f"\n  WSL Detected:")
@@ -220,13 +232,18 @@ def os_info(verbose):
         print(f"    Windows Host  : {wsl['windows_host']}")
         print(f"    Windows User  : {wsl['windows_user']}")
         print(f"    Windows Home  : {wsl['win_home']}")
-    elif system == "Linux":
-        print(f"  WSL           : No")
+        findings["wsl"] = wsl
+    else:
+        findings["wsl"] = None
+        if system == "Linux":
+            print(f"  WSL           : No")
 
 
-def cpu_info():
+def cpu_info(findings):
     section("CPU")
     system = platform.system()
+
+    model = cores_p = cores_l = None
 
     if system == "Linux":
         model   = run("grep 'model name' /proc/cpuinfo | head -1 | cut -d: -f2")
@@ -239,20 +256,26 @@ def cpu_info():
         print(f"  Current MHz    : {(freq or '').strip() or 'unavailable'}")
 
     elif system == "Darwin":
-        model  = run("sysctl -n machdep.cpu.brand_string")
-        cores  = run("sysctl -n hw.physicalcpu")
-        lcores = run("sysctl -n hw.logicalcpu")
+        model   = run("sysctl -n machdep.cpu.brand_string")
+        cores_p = run("sysctl -n hw.physicalcpu")
+        cores_l = run("sysctl -n hw.logicalcpu")
         print(f"  Model          : {model or 'unavailable'}")
-        print(f"  Physical cores : {cores or 'unavailable'}")
-        print(f"  Logical cores  : {lcores or 'unavailable'}")
+        print(f"  Physical cores : {cores_p or 'unavailable'}")
+        print(f"  Logical cores  : {cores_l or 'unavailable'}")
 
     else:
         print("  CPU detail not implemented for this OS")
 
+    findings["cpu_model"]   = (model or "").strip() or "unavailable"
+    findings["cpu_cores_p"] = cores_p or "unavailable"
+    findings["cpu_cores_l"] = cores_l or "unavailable"
 
-def memory_info():
+
+def memory_info(findings):
     section("Memory")
     system = platform.system()
+
+    total_gb = used_pct = swap_gb = None
 
     if system == "Linux":
         raw = run("cat /proc/meminfo") or ""
@@ -275,17 +298,21 @@ def memory_info():
             total = int(mem['MemTotal'].split()[0])
             avail = int(mem['MemAvailable'].split()[0])
             used  = total - avail
-            print(f"{used / 1024 / 1024:.2f} GB  ({used * 100 // total}%)")
+            used_pct = used * 100 // total
+            total_gb = f"{total / 1024 / 1024:.2f} GB"
+            print(f"{used / 1024 / 1024:.2f} GB  ({used_pct}%)")
         except Exception:
             print("N/A")
-        print(f"  Swap Total  : {kb_to_gb(mem.get('SwapTotal', 'N/A'))}")
+        swap_gb = kb_to_gb(mem.get('SwapTotal', 'N/A'))
+        print(f"  Swap Total  : {swap_gb}")
 
     elif system == "Darwin":
         total  = run("sysctl -n hw.memsize")
         vmstat = run("vm_stat")
         try:
             gb = int(total) / 1024 / 1024 / 1024
-            print(f"  Total RAM   : {gb:.2f} GB")
+            total_gb = f"{gb:.2f} GB"
+            print(f"  Total RAM   : {total_gb}")
         except Exception:
             print(f"  Total RAM   : {total or 'unavailable'}")
         if vmstat:
@@ -294,8 +321,12 @@ def memory_info():
     else:
         print("  Memory detail not implemented for this OS")
 
+    findings["mem_total"]    = total_gb or "unavailable"
+    findings["mem_used_pct"] = f"{used_pct}%" if used_pct is not None else "unavailable"
+    findings["mem_swap"]     = swap_gb or "unavailable"
 
-def disk_info():
+
+def disk_info(findings):
     section("Disk Usage")
     output = run("df -h --output=source,size,used,avail,pcent,target 2>/dev/null || df -h") or ""
     lines = [l for l in output.splitlines()
@@ -303,14 +334,28 @@ def disk_info():
     for line in lines:
         print(f"  {line}")
 
+    # Collect real mount points for summary (skip the header line)
+    mounts = []
+    for line in lines[1:]:
+        parts = line.split()
+        if len(parts) >= 5:
+            mounts.append({"device": parts[0], "size": parts[1], "used": parts[2],
+                           "avail": parts[3], "pct": parts[4],
+                           "mount": parts[5] if len(parts) > 5 else "?"})
+    findings["disks"] = mounts
 
-def network_info():
+
+def network_info(findings):
     section("Network")
-    print(f"  Hostname    : {socket.gethostname()}")
+    hostname   = socket.gethostname()
+    primary_ip = "unavailable"
+
+    print(f"  Hostname    : {hostname}")
     try:
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
             s.connect(("8.8.8.8", 80))
-            print(f"  Primary IP  : {s.getsockname()[0]}")
+            primary_ip = s.getsockname()[0]
+            print(f"  Primary IP  : {primary_ip}")
     except Exception:
         print("  Primary IP  : [unavailable]")
 
@@ -318,18 +363,37 @@ def network_info():
     if iface_out:
         print(f"\n  Interfaces:\n{iface_out}")
 
+    # Collect interface names for summary
+    ifaces = []
+    if iface_out:
+        for line in iface_out.splitlines():
+            parts = line.split()
+            if parts:
+                ifaces.append(parts[0])
 
-def uptime_info():
+    findings["hostname"]   = hostname
+    findings["primary_ip"] = primary_ip
+    findings["ifaces"]     = ifaces
+
+
+def uptime_info(findings):
     section("Uptime & Load")
-    print(f"  {run('uptime') or 'unavailable'}")
+    uptime = run('uptime') or "unavailable"
+    print(f"  {uptime}")
+    findings["uptime"] = uptime
 
 
-def env_info(verbose):
+def env_info(verbose, findings):
     section("Shell & Environment")
-    print(f"  User        : {os.environ.get('USER', os.environ.get('LOGNAME', 'unknown'))}")
-    print(f"  Shell       : {os.environ.get('SHELL', 'unknown')}")
-    print(f"  Home        : {os.path.expanduser('~')}")
-    print(f"  Python      : {sys.version.split()[0]}  ({sys.executable})")
+    user   = os.environ.get("USER", os.environ.get("LOGNAME", "unknown"))
+    shell  = os.environ.get("SHELL", "unknown")
+    home   = os.path.expanduser("~")
+    python = f"{sys.version.split()[0]}  ({sys.executable})"
+
+    print(f"  User        : {user}")
+    print(f"  Shell       : {shell}")
+    print(f"  Home        : {home}")
+    print(f"  Python      : {python}")
 
     if verbose:
         print(f"  PATH entries:")
@@ -337,6 +401,106 @@ def env_info(verbose):
             print(f"    {p}")
     else:
         print(f"  PATH        : {os.environ.get('PATH', 'unknown')}")
+
+    findings["env_user"]   = user
+    findings["env_shell"]  = shell
+    findings["env_home"]   = home
+    findings["env_python"] = python
+
+
+# ---------------------------------------------------------------------------
+# Summary
+# ---------------------------------------------------------------------------
+
+def system_summary(findings, verbose):
+    """Print a consolidated summary of all findings collected during the scan."""
+    print(f"\n{'=' * 60}")
+    print("  SYSTEM SUMMARY")
+    print(f"{'=' * 60}")
+
+    # --- Operating System ---
+    print(f"\n  [Operating System]")
+    print(f"    OS          : {findings.get('os_distro') or findings.get('os_system', 'unknown')}")
+    print(f"    Kernel      : {findings.get('os_release', 'unknown')}")
+    print(f"    Hostname    : {findings.get('os_node', 'unknown')}")
+    print(f"    Architecture: {findings.get('os_machine', 'unknown')}")
+    wsl = findings.get("wsl")
+    if wsl:
+        print(f"    WSL         : YES — {wsl['distro']} on {wsl['windows_host']}")
+    else:
+        print(f"    WSL         : No")
+
+    # --- Hardware ---
+    print(f"\n  [Hardware]")
+    print(f"    CPU         : {findings.get('cpu_model', 'unknown')}")
+    print(f"    Cores       : {findings.get('cpu_cores_p', '?')} physical / {findings.get('cpu_cores_l', '?')} logical")
+    print(f"    RAM         : {findings.get('mem_total', 'unknown')}  (used: {findings.get('mem_used_pct', '?')})")
+    print(f"    Swap        : {findings.get('mem_swap', 'unknown')}")
+
+    # --- Disks ---
+    print(f"\n  [Disks]")
+    disks = findings.get("disks", [])
+    if disks:
+        for d in disks:
+            print(f"    {d['mount']:<20} {d['size']:>6} total  {d['used']:>6} used  ({d['pct']})  [{d['device']}]")
+    else:
+        print("    No real filesystems detected")
+
+    # --- Network ---
+    print(f"\n  [Network]")
+    print(f"    Hostname    : {findings.get('hostname', 'unknown')}")
+    print(f"    Primary IP  : {findings.get('primary_ip', 'unknown')}")
+    ifaces = findings.get("ifaces", [])
+    if ifaces:
+        print(f"    Interfaces  : {', '.join(ifaces)}")
+
+    # --- Uptime ---
+    print(f"\n  [System State]")
+    print(f"    Uptime      : {findings.get('uptime', 'unknown')}")
+
+    # --- Environment ---
+    print(f"\n  [Environment]")
+    print(f"    User        : {findings.get('env_user', 'unknown')}")
+    print(f"    Home        : {findings.get('env_home', 'unknown')}")
+    print(f"    Python      : {findings.get('env_python', 'unknown')}")
+    print(f"    Login Shell : {findings.get('env_shell', 'unknown')}")
+
+    # --- Shells (always shown in summary, detail level varies) ---
+    print(f"\n  [Available Shells]")
+    print(f"    Current     : {findings.get('current_shell', 'unknown')}")
+
+    etc_shells = findings.get("etc_shells", [])
+    if etc_shells:
+        print(f"    /etc/shells : {', '.join(etc_shells)}")
+
+    if verbose:
+        found_shells = findings.get("found_shells", [])
+        found_ps     = findings.get("found_ps", [])
+        found_bridge = findings.get("found_bridge", [])
+
+        if found_shells:
+            print(f"\n    POSIX shells found ({len(found_shells)}):")
+            for s in found_shells:
+                print(f"      {s['name']:<25} {s['path']}")
+                print(f"        {s['version']}")
+
+        if found_ps:
+            print(f"\n    PowerShell variants found ({len(found_ps)}):")
+            for s in found_ps:
+                print(f"      {s['name']:<35} {s['path']}")
+                print(f"        Version: {s['version']}")
+
+        if found_bridge:
+            print(f"\n    WSL shell bridge ({len(found_bridge)}):")
+            for s in found_bridge:
+                print(f"      {s['name']:<20} {s['path']}")
+
+        total = findings.get("total_shells_found", 0)
+        print(f"\n    Total shells found on PATH : {total}")
+
+    print(f"\n{'=' * 60}")
+    print("  Scan complete.")
+    print("=" * 60)
 
 
 # ---------------------------------------------------------------------------
@@ -358,25 +522,27 @@ def parse_args():
 
 
 def main():
-    args = parse_args()
+    args    = parse_args()
     verbose = args.verbose
+
+    # findings is populated in-place by each section function
+    findings = {}
 
     print("=" * 60)
     print("  SYSTEM & HARDWARE SCAN" + ("  [VERBOSE]" if verbose else ""))
     print("=" * 60)
 
-    os_info(verbose)
-    cpu_info()
-    memory_info()
-    disk_info()
-    network_info()
-    uptime_info()
-    env_info(verbose)
-    enumerate_shells(verbose)
+    os_info(verbose, findings)
+    cpu_info(findings)
+    memory_info(findings)
+    disk_info(findings)
+    network_info(findings)
+    uptime_info(findings)
+    env_info(verbose, findings)
+    enumerate_shells(verbose, findings)
 
-    print(f"\n{'=' * 60}")
-    print("  Scan complete.")
-    print("=" * 60)
+    system_summary(findings, verbose)
+
     return 0
 
 

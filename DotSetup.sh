@@ -12,6 +12,7 @@ old_bin="$HOME/bin"
 bin_dir="$HOME/bin"
 RUN_CONDA=false
 VERBOSE=false
+GET_PACKAGES=false
 
 
 #---  FUNCTION  ----------------------------------------------------------------
@@ -27,6 +28,7 @@ usage()
     echo "Options:"
     echo "  -c, --conda    Install Miniconda and set up the test_env environment"
     echo "  -v, --verbose  Pass verbose flag to Hardware_scan.py (enumerate all shells)"
+    echo "  -p, --get-packages  Installs all packages listed in your packages.txt file"
     echo "  -h, --help     Show this help message and exit"
     exit 0
 }
@@ -52,6 +54,10 @@ parse_args()
             ;;
             -h|--help)
                 usage
+            ;;
+            -p|--get-packages)
+                GET_PACKAGES=true
+                shift
             ;;
             *)
                 echo "Unknown option: $1"
@@ -167,6 +173,61 @@ conda_install()
     rm -f "$HOME/miniconda.sh"
 }
 
+#---  FUNCTION  ----------------------------------------------------------------
+#          NAME:  package_install
+#   DESCRIPTION:  Updates apt and installs all packages listed in packages.txt.
+#                 Resolves packages.txt relative to the script's own directory
+#                 so the script works regardless of the caller's working directory.
+#    PARAMETERS:  None
+#       RETURNS:  Success or Error
+#-------------------------------------------------------------------------------
+package_install()
+{
+    echo "----------------------------------------------------------------------------------"
+    echo "Installing packages from packages.txt"
+    
+    # Resolve packages.txt relative to this script, not the caller's CWD
+    local script_dir
+    script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+    local pkg_file="${script_dir}/packages.txt"
+    
+    # Verify the file exists before doing anything
+    if [[ ! -f "$pkg_file" ]]; then
+        echo "*** ERROR: packages.txt not found at ${pkg_file}"
+        return 1
+    fi
+    
+    # Parse packages into a variable first so we can validate before calling apt
+    local packages
+    packages=$(grep -v '^\s*#' "$pkg_file" | grep -v '^\s*$' | tr '\n' ' ')
+    
+    if [[ -z "$packages" ]]; then
+        echo "*** ERROR: packages.txt is empty or contains only comments"
+        return 1
+    fi
+    
+    echo "*** Updating apt package list"
+    # apt update exits non-zero on repo warnings (expired keys, unreachable sources)
+    # which would trigger set -o errexit and kill the script before install runs.
+    # Capture and report the exit code, but continue regardless.
+    local update_exit=0
+    sudo apt update || update_exit=$?
+    if [[ $update_exit -ne 0 ]]; then
+        echo "*** WARNING: apt update exited with code ${update_exit} (repo warnings) — continuing"
+    fi
+
+    echo "*** Installing packages"
+    sudo DEBIAN_FRONTEND=noninteractive apt install -y $packages
+    local install_exit=$?
+
+    if [[ $install_exit -ne 0 ]]; then
+        echo "*** ERROR: apt install exited with code ${install_exit} — one or more packages may have failed"
+        return $install_exit
+    fi
+
+    echo "*** Package installation complete"
+}
+
 
 main()
 {
@@ -180,6 +241,13 @@ main()
     fi
     
     # TODO: Install build packages from list
+    # To install everything from packages.txt on a new machine:
+    # sudo apt update
+    # sudo apt install -y $(grep -v '^#' packages.txt | grep -v '^$' | tr '\n' ' ')
+    if [ "$GET_PACKAGES" = true ]; then
+        package_install
+    fi
+    
     
     
     # Call Python script to read system/hardware information
